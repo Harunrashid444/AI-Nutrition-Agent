@@ -1,0 +1,182 @@
+{
+  "id": "nutrition-agent-flow",
+  "name": "IBM AI Nutrition Agent — Langflow Workflow",
+  "description": "Full agent routing flow: User → Intent → Router → Agent → Granite → Dashboard",
+  "nodes": [
+    {
+      "id": "input_node",
+      "type": "TextInput",
+      "label": "User Message Input",
+      "position": {"x": 50, "y": 300},
+      "data": { "field": "message", "description": "Raw user message from chat/voice/API" }
+    },
+    {
+      "id": "profile_loader",
+      "type": "CustomComponent",
+      "label": "Profile Context Loader",
+      "position": {"x": 250, "y": 150},
+      "data": {
+        "code": "Loads user health profile (age, BMI, diseases, goal, diet_type) from PostgreSQL by user_id from JWT context.",
+        "output_schema": {"age": "int", "bmi": "float", "diseases": "list", "goal": "str", "diet_type": "str", "tdee": "int"}
+      }
+    },
+    {
+      "id": "intent_detector",
+      "type": "LLMChain",
+      "label": "Intent Detector (Granite-3B)",
+      "position": {"x": 300, "y": 300},
+      "data": {
+        "model": "ibm/granite-3-2b-instruct",
+        "prompt_template": "Classify into: nutrition_qa | meal_plan | food_log | health_advisory | daily_feedback | general\nMessage: {message}\nOutput only the intent label.",
+        "max_tokens": 20,
+        "temperature": 0.0,
+        "inputs": ["input_node"]
+      }
+    },
+    {
+      "id": "agent_router",
+      "type": "ConditionalRouter",
+      "label": "Agent Router",
+      "position": {"x": 550, "y": 300},
+      "data": {
+        "conditions": [
+          {"if": "intent == 'nutrition_qa'",    "route_to": "nutrition_knowledge_agent"},
+          {"if": "intent == 'meal_plan'",        "route_to": "diet_recommendation_agent"},
+          {"if": "intent == 'food_log'",         "route_to": "food_log_agent"},
+          {"if": "intent == 'health_advisory'",  "route_to": "health_advisory_agent"},
+          {"if": "intent == 'daily_feedback'",   "route_to": "food_log_agent"},
+          {"default": "route_to", "value": "nutrition_knowledge_agent"}
+        ],
+        "inputs": ["intent_detector", "profile_loader"]
+      }
+    },
+    {
+      "id": "rag_retriever",
+      "type": "VectorStoreRetriever",
+      "label": "RAG Retriever (Milvus)",
+      "position": {"x": 750, "y": 150},
+      "data": {
+        "vector_store": "milvus",
+        "collection": "nutrition_knowledge",
+        "embedding_model": "ibm/slate-125m-english-rtrvr",
+        "top_k": 5,
+        "similarity_threshold": 0.72,
+        "filters": ["disease_tag", "source"],
+        "output": "retrieved_chunks_with_citations"
+      }
+    },
+    {
+      "id": "nutrition_knowledge_agent",
+      "type": "LLMChain",
+      "label": "Nutrition Knowledge Agent",
+      "position": {"x": 750, "y": 250},
+      "data": {
+        "model": "ibm/granite-13b-chat-v2",
+        "prompt_template": "nutrition_qa_prompt",
+        "inputs": ["agent_router", "profile_loader", "rag_retriever"],
+        "output_schema": {"answer": "str", "key_nutrients": "list", "sources_used": "list", "disclaimer": "str"}
+      }
+    },
+    {
+      "id": "diet_recommendation_agent",
+      "type": "LLMChain",
+      "label": "Diet Recommendation Agent",
+      "position": {"x": 750, "y": 350},
+      "data": {
+        "model": "ibm/granite-13b-chat-v2",
+        "prompt_template": "meal_plan_prompt",
+        "inputs": ["agent_router", "profile_loader", "rag_retriever"],
+        "output_schema": {"plan": "list[DayPlan]", "weekly_notes": "str", "sources": "list"}
+      }
+    },
+    {
+      "id": "health_advisory_agent",
+      "type": "LLMChain",
+      "label": "Health Advisory Agent",
+      "position": {"x": 750, "y": 450},
+      "data": {
+        "model": "ibm/granite-34b-code-instruct",
+        "prompt_template": "health_advisory_prompt",
+        "inputs": ["agent_router", "profile_loader", "rag_retriever"],
+        "guardrails": ["medical_disclaimer_injection", "clinical_review_flag"],
+        "output_schema": {"advice": "str", "safe_foods": "list", "foods_to_avoid": "list", "clinical_review_needed": "bool"}
+      }
+    },
+    {
+      "id": "food_log_agent",
+      "type": "CustomComponent",
+      "label": "Food Log & Feedback Agent",
+      "position": {"x": 750, "y": 550},
+      "data": {
+        "sub_components": ["STT_parser", "vision_food_id", "text_food_parser"],
+        "model": "ibm/granite-13b-chat-v2",
+        "prompt_template": "food_log_analysis_prompt",
+        "inputs": ["agent_router", "profile_loader", "rag_retriever"],
+        "output_schema": {"items": "list[NutrientBreakdown]", "total_calories": "float", "feedback": "str"}
+      }
+    },
+    {
+      "id": "response_validator",
+      "type": "PydanticValidator",
+      "label": "Response Validator (Schema Enforcer)",
+      "position": {"x": 1000, "y": 350},
+      "data": {
+        "schemas": ["MealPlanResponse", "AgentChatResponse", "FoodLogResponse"],
+        "on_failure": "return_safe_fallback",
+        "inputs": ["nutrition_knowledge_agent", "diet_recommendation_agent", "health_advisory_agent", "food_log_agent"]
+      }
+    },
+    {
+      "id": "output_formatter",
+      "type": "JSONFormatter",
+      "label": "Output Formatter",
+      "position": {"x": 1150, "y": 350},
+      "data": {
+        "add_metadata": true,
+        "metadata_fields": ["agent_used", "intent", "timestamp", "conversation_id"],
+        "inputs": ["response_validator"]
+      }
+    },
+    {
+      "id": "dashboard_event_publisher",
+      "type": "CustomComponent",
+      "label": "Dashboard Event Publisher (Redis Pub/Sub)",
+      "position": {"x": 1300, "y": 250},
+      "data": {
+        "transport": "redis_pubsub",
+        "channel": "dashboard:{user_id}",
+        "events": ["meal_logged", "plan_updated", "feedback_generated"],
+        "inputs": ["output_formatter"]
+      }
+    },
+    {
+      "id": "output_node",
+      "type": "TextOutput",
+      "label": "API Response / Chat Output",
+      "position": {"x": 1300, "y": 400},
+      "data": {"inputs": ["output_formatter"]}
+    }
+  ],
+  "edges": [
+    {"from": "input_node",              "to": "intent_detector"},
+    {"from": "input_node",              "to": "profile_loader"},
+    {"from": "intent_detector",         "to": "agent_router"},
+    {"from": "profile_loader",          "to": "agent_router"},
+    {"from": "agent_router",            "to": "rag_retriever"},
+    {"from": "rag_retriever",           "to": "nutrition_knowledge_agent"},
+    {"from": "rag_retriever",           "to": "diet_recommendation_agent"},
+    {"from": "rag_retriever",           "to": "health_advisory_agent"},
+    {"from": "rag_retriever",           "to": "food_log_agent"},
+    {"from": "agent_router",            "to": "nutrition_knowledge_agent"},
+    {"from": "agent_router",            "to": "diet_recommendation_agent"},
+    {"from": "agent_router",            "to": "health_advisory_agent"},
+    {"from": "agent_router",            "to": "food_log_agent"},
+    {"from": "nutrition_knowledge_agent","to": "response_validator"},
+    {"from": "diet_recommendation_agent","to": "response_validator"},
+    {"from": "health_advisory_agent",   "to": "response_validator"},
+    {"from": "food_log_agent",          "to": "response_validator"},
+    {"from": "response_validator",      "to": "output_formatter"},
+    {"from": "output_formatter",        "to": "dashboard_event_publisher"},
+    {"from": "output_formatter",        "to": "output_node"}
+  ]
+}

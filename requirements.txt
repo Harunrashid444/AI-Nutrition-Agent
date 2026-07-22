@@ -1,0 +1,35 @@
+# IBM AI Nutrition Agent — Python Dependencies
+# Backend
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+pydantic[email]==2.7.1
+pydantic-settings==2.2.1
+sqlalchemy[asyncio]==2.0.29
+asyncpg==0.29.0
+alembic==1.13.1
+redis[hiredis]==5.0.4
+pymilvus==2.4.2
+bcrypt==4.1.3
+PyJWT==2.8.0
+python-multipart==0.0.9
+httpx==0.27.0
+requests==2.31.0
+
+# IBM SDKs
+ibm-watsonx-ai==1.0.4
+ibm-watson==8.1.0
+ibm-cloud-sdk-core==3.20.1
+ibm-boto3==2.134.4
+ibm-botocore==2.0.9
+
+# Data processing
+pymupdf==1.24.3
+beautifulsoup4==4.12.3
+pandas==2.2.2
+openpyxl==3.1.2
+pytesseract==0.3.10
+Pillow==10.3.0
+
+# Utilities
+python-dotenv==1.0.1
+aiofiles==23.2.1
