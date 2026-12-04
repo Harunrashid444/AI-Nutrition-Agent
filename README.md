@@ -1,5 +1,6 @@
 # IBM AI Nutrition Agent
 
+#Done under the IBM Campus Training Session
 **Production-ready AI Nutrition Agent for IBM Hackathon**
 Powered by IBM watsonx.ai · Granite Models · RAG · IBM Orchestrate
 
